@@ -60,3 +60,22 @@ test('v1 requires explicit selection and reuses only the matching base password'
  assert.equal(await channel.image({input:'a, b',parameters:{width:832,height:1216}}),'data:image/png;base64,iVBORw0KGgoAAA==');
  assert.equal(calls,1);win.close();
 });
+test('native base keeps v1, confirms actual destination and preserves original body',async()=>{
+ const win=new Window();globalThis.document=win.document;
+ const url='https://api.huamio.vip/v1',target=url+'/ai/generate-image';
+ let saved=JSON.stringify({url,password:'test-only'}),confirmation='';
+ globalThis.confirm=m=>{confirmation=m;return true};
+ const body={action:'generate',input:'a, b',model:'demo',parameters:{negative_prompt:'c',steps:22}};
+ const options={storage:{get:async()=>saved,set:async v=>{saved=v}},busy:()=>false,
+ fetcher:async(dest,o)=>{
+  assert.equal(dest,target);assert.equal(o.body,JSON.stringify(body));
+  assert.equal(o.headers.Authorization,'Bearer test-only');
+  return Response.json({image:'iVBORw0KGgoAAA=='});
+ }};
+ const service=await createRoute(options);
+ service.mount(document.body);
+ await document.querySelector('button').onclick();
+ assert.ok(confirmation.includes(target));assert.equal(JSON.parse(saved).url,url);
+ await (await createRoute(options)).snapshot().image(body);
+ win.close();
+});

@@ -11,6 +11,10 @@ export function endpoint(value){
  return url.href;
 }
 
+function nativeTarget(url){
+ return url.endsWith('/v1')?url+'/ai/generate-image':url;
+}
+
 export function imageEndpoint(value){
  const base=endpoint(value);
  if(base.endsWith('/images/generations'))return base;
@@ -55,6 +59,7 @@ export async function createRoute({scope,official,busy,storage=tokenVault('relay
    const key=password.trim().replace(/^Bearer\s+/i,'')||(same?route.password:'');
    if(!key||/[\r\n]/.test(key))throw Error('请填写该地址专用的第三方密码。');
    next={url,password:key};
+   if(mode==='native'&&url.endsWith('/v1'))next.mode='native';
    if(mode==='images')Object.assign(next,{mode,model});
   }
   saving=true;
@@ -67,6 +72,10 @@ export async function createRoute({scope,official,busy,storage=tokenVault('relay
  function snapshot(){
   if(saving||failed)throw Error('请先在 NovelAI 设置中重新保存第三方配置或切回官方。');
   const selected=route,version=revision;
+  function nativeUrl(){
+   if(selected.url.endsWith('/v1')&&selected.mode!=='native')throw Error('请在第三方设置选择 NovelAI 原生并重新保存 /v1 地址。');
+   return nativeTarget(selected.url);
+  }
   function verify(){
    if(saving||version!==revision)throw Error('生图地址已切换，请确认后重新生成。');
   }
@@ -99,8 +108,7 @@ export async function createRoute({scope,official,busy,storage=tokenVault('relay
      if(p.width&&p.height)data.size=p.width+'x'+p.height;
      image=await compatibleImage(await post(selected.url,data,signal));
     }else{
-     if(selected.url.endsWith('/v1'))throw Error('当前只填写了 /v1，请选择图片兼容模式或填写完整的 NovelAI 生图接口。');
-     const response=await post(selected.url,body,signal);
+     const response=await post(nativeUrl(),body,signal);
      try{image=await responsePng(response)}catch(e){if(signal?.aborted)throw e;throw Error('第三方未返回 NovelAI 图片，请核对接口格式。')}
     }
     if(!/^iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/.test(image))throw Error('第三方未返回有效的 PNG 图片。');
@@ -109,8 +117,8 @@ export async function createRoute({scope,official,busy,storage=tokenVault('relay
    async encode(image,info,model,signal){
     verify();
     if(!selected){const token=await official();verify();return encodeVibe(image,info,model,token,signal)}
-    if(!selected.url.endsWith('/ai/generate-image'))throw Error('自定义地址无法判断氛围编码接口，请使用已编码的参考图。');
-    const r=await post(new URL('encode-vibe',selected.url).href,{image:image.replace(/^data:[^,]+,/,''),information_extracted:info??1,model},signal);
+    if(!nativeUrl().endsWith('/ai/generate-image'))throw Error('自定义地址无法判断氛围编码接口，请使用已编码的参考图。');
+    const r=await post(new URL('encode-vibe',nativeUrl()).href,{image:image.replace(/^data:[^,]+,/,''),information_extracted:info??1,model},signal);
     return toBase64(new Uint8Array(await r.arrayBuffer()));
    }
   });
@@ -123,7 +131,7 @@ export async function createRoute({scope,official,busy,storage=tokenVault('relay
   password.type='password';password.autocomplete='new-password';password.placeholder='第三方密码 / API Key';
   remember.type='checkbox';remember.checked=true;
   const field=(name,input)=>{const label=node('label',name);label.className='field';label.append(input);host.append(label)};
-  host.append(state);field('第三方 NovelAI 地址',url);field('第三方专用密码',password);field('在本浏览器记住第三方设置',remember);
+  host.append(state);field('第三方 NovelAI 地址',url);field('第三方 Token / API Key',password);field('在本浏览器记住第三方设置',remember);
   const mode=node('select'),model=node('input'),note=node('small');
   for(const [value,label] of [['native','NovelAI 原生'],['images','OpenAI 图片兼容']]){
    const option=node('option',label);option.value=value;mode.append(option);
@@ -132,10 +140,10 @@ export async function createRoute({scope,official,busy,storage=tokenVault('relay
   function preview(){
    const images=mode.value==='images';
    model.parentElement.hidden=!images;
-   note.textContent=images?'仅发送正向提示词、模型和尺寸，需支持 PNG 和 b64_json。负向词、采样及其他 NovelAI 专属参数不生效。':'根地址自动补 /ai/generate-image，其他路径请填完整。';
+   note.textContent=images?'仅发送正向提示词、模型和尺寸，需支持 PNG 和 b64_json。负向词、采样及其他 NovelAI 专属参数不生效。':'画喵选原生，保留 /v1，填开放接口生成的完整 Token。根地址和 /v1 自动补 /ai/generate-image。';
    if(url.value)try{
     const target=images?imageEndpoint(url.value):endpoint(url.value);
-    note.textContent+=target.endsWith('/v1')?' /v1 需要选择图片兼容模式或补全原生地址。':' 生图地址 · '+target;
+    note.textContent+=' 生图地址 · '+nativeTarget(target);
    }catch{note.textContent+=' 请检查地址格式。'}
   }
   mode.onchange=url.oninput=preview;
@@ -143,7 +151,7 @@ export async function createRoute({scope,official,busy,storage=tokenVault('relay
    state.textContent=failed?'无法读取配置，请重新设置':route?'第三方生图 · '+route.url:'官方 · 跟随猫猫直连或酒馆转发';
    url.value=route?.url||'';password.value='';remember.checked=persistent;hint.textContent='';
    mode.value=route?.mode||'native';model.value=route?.model||'';preview();
-   password.placeholder=route?'已共用密码，原地址留空沿用':'第三方专用密码 / API Key';
+   password.placeholder=route?'已共用密码，原地址留空沿用':'第三方 Token / API Key / API Key';
   }};
   panels.add(ui);ui.refresh();
   function action(label,reset){
@@ -151,9 +159,9 @@ export async function createRoute({scope,official,busy,storage=tokenVault('relay
    btn.onclick=async()=>{
     try{
      const target=reset?null:mode.value==='images'?imageEndpoint(url.value):endpoint(url.value);
-     if(target?.endsWith('/v1'))throw Error('请先选择图片兼容模式或填写完整原生地址。');
      if(!reset&&mode.value==='images'&&!model.value.trim())throw Error('请填写服务商提供的生图模型名。');
-     if(!confirm(reset?'清除第三方配置并恢复官方通道？':'猫猫、坏猫猫（含自动生图）与千梨镜将共用此地址。绘图提示词和启用的参考素材将发送到 '+target+'，确认信任并启用？'))return;
+     const destination=reset?'':nativeTarget(target);
+     if(!confirm(reset?'清除第三方配置并恢复官方通道？':'猫猫、坏猫猫（含自动生图）与千梨镜将共用此地址。绘图提示词和启用的参考素材将发送到 '+destination+'，确认信任并启用？'))return;
      await change(target,password.value,remember.checked,mode.value,model.value.trim());
      hint.textContent=reset?'已恢复官方通道。':remember.checked?'已保存，两边同步生效。':'仅在本页生效，刷新后恢复官方。';
     }catch(e){hint.textContent=e instanceof TypeError?'请检查 HTTPS 地址格式。':e.message}
