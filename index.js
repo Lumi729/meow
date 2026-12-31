@@ -22,7 +22,8 @@ import { mountTools } from './tools-ui.js';
 import { foldAll, foldHints } from './fold.js';
 import { isV5 } from './nai-tools.js';
 import { validateCharacters, characterParameters } from './characters.js';
-import { directRequest, requestDirect } from './advanced.js';
+import { createRoute } from './image-route.js';
+import { directRequest } from './advanced.js';
 import { DEFAULTS, MODELS, SAMPLERS, SAMPLER_LABELS, SCHEDULERS, buildRequest, requestImage, cleanPreset, numberIn, combine } from './core.js';
 import { mountPanel } from './panel.js';
 import { galleryStore } from './storage.js';
@@ -255,14 +256,18 @@ export async function init(){
   if(!directToken){page('config');el('config-novelai').open=true;el('token').focus();throw new Error('浏览器没有可用的 NovelAI 直连 Token。酒馆已保存的密钥不一定允许浏览器读取；请填写一次并保存，确认显示浏览器读回校验成功。'+(tokenStorageError?` ${tokenStorageError}`:''));}
   return directToken;
  };
+ const imageRoute=await createRoute({scope:ext.meow_gallery_scope,official:getToken,busy:()=>busy});
+ imageRoute.mount(el('shared-route'));
+ root.meowImageRoute=imageRoute;
  const png=async(payload,signal,automatic=false)=>{
- if(payload.direct)await getToken();
- if(!payload.direct&&!secret_state[SECRET_KEYS.NOVEL])throw new Error('请先在设置里配置 NovelAI Token。');
- const started=performance.now(),route=payload.direct?'浏览器直连':'酒馆服务器转发';let stage='等待图片返回';
+ const channel=imageRoute.snapshot();
+ const directBody=payload.direct||(channel.url?directRequest(payload,advanced.parameters,advanced.model):null);
+ if(!directBody&&!secret_state[SECRET_KEYS.NOVEL])throw new Error('请先在设置里配置 NovelAI Token。');
+ const started=performance.now(),route=channel.url?'第三方直连':directBody?'浏览器直连':'酒馆服务器转发';let stage='等待图片返回';
  const show=()=>timing(`${route} · ${stage} · 已用 ${seconds(performance.now()-started)} 秒`);show();
  const interval=setInterval(show,500),timeout=automatic?null:setTimeout(()=>controller?.abort(),180000);
  try{
- const src=payload.direct?await requestDirect(payload.direct,directToken,signal):await requestImage(payload,ctx().getRequestHeaders(),signal);
+ const src=directBody?await channel.image(directBody,signal):await requestImage(payload,ctx().getRequestHeaders(),signal);
  const received=performance.now();stage='图片已返回，正在解码';show();
  const check=new Image();check.src=src;await check.decode();
  lastTiming={requestMs:received-started,decodeMs:performance.now()-received,route};
@@ -585,7 +590,7 @@ export async function init(){
  camera=mountCamera({root,context:ctx,chatKey,panel,page,secondary,run,isBusy:()=>busy,config,prepare,png,makeEntry,addImage,listImages:()=>images,getAppearance,stop:()=>{stopping=true;controller?.abort();},redrawEntry,removeEntry,viewEntry:id=>showImage(id,'camera')});
  ctx().eventSource.on(ctx().event_types.CHAT_CHANGED,()=>{autoPending.render();rememberDraft();editingProfile='';showAppearance();renderPreviews();if(draftKey!==chatKey()){if(draftTimer)flushDraft();capture=null;loadDraft();}renderGallery();});
  const reverseTags=async(image,instruction,signal)=>{if(!secondary.secret_id)throw new Error('请先在设置里保存副 API 密钥。');const timeout=setTimeout(()=>controller?.abort(),120000);try{const r=await fetch('/api/backends/chat-completions/generate',{method:'POST',headers:ctx().getRequestHeaders(),body:JSON.stringify(buildReverseRequest(secondary,image,instruction)),signal});if(!r.ok)throw new Error(`副 API 失败（HTTP ${r.status}）。请确认模型能看图，并检查地址和密钥。`);const data=await r.json();const text=data.choices?.[0]?.message?.content;if(typeof text!=='string')throw new Error('副 API 没有返回文字。');return text;}finally{clearTimeout(timeout);}};
- tools=mountTools({root,el,store:galleryStore(`${ext.meow_gallery_scope}:tools`),settings,secondary,advanced,drawFields,save,status,run,getToken,makeEntry,addImage,reverseTags,listImages:()=>images,openTools:section=>{if(viewer.open)viewer.close();panel.open();page('tools');const target=el(`sec-${section}`);if(target){target.open=true;target.scrollIntoView?.({block:'start'});}}});
+ tools=mountTools({imageRoute,root,el,store:galleryStore(`${ext.meow_gallery_scope}:tools`),settings,secondary,advanced,drawFields,save,status,run,getToken,makeEntry,addImage,reverseTags,listImages:()=>images,openTools:section=>{if(viewer.open)viewer.close();panel.open();page('tools');const target=el(`sec-${section}`);if(target){target.open=true;target.scrollIntoView?.({block:'start'});}}});
  on('tools-generate',()=>{page('draw');el('generate').click();});
  foldAll(root);foldHints(root);
  Promise.resolve().then(()=>fetch(new URL('manifest.json',import.meta.url))).then(r=>r.json()).then(m=>{if(m.version)el('version').textContent=m.version;}).catch(()=>{});

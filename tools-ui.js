@@ -7,7 +7,7 @@ import { MODELS, SAMPLERS, SCHEDULERS } from './core.js';
 const blank=()=>({mode:'generate',image:'',imageW:0,imageH:0,strength:0.7,noise:0,add_original:true,maskStrokes:'',vibes:[],references:[],meta:null,bad:false,reverseImage:'',reverseResult:'',vibeOn:true});
 const readFile=file=>new Promise((resolve,reject)=>{if(file.size>20000000){reject(new Error('图片太大（上限 20 MB）。'));return;}const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=()=>reject(new Error('读取图片失败。'));r.readAsDataURL(file);});
 
-export function mountTools({root,el,store,settings,secondary,advanced,drawFields,save,status,run,getToken,makeEntry,addImage,openTools,reverseTags,listImages=()=>[]}){
+export function mountTools({imageRoute,root,el,store,settings,secondary,advanced,drawFields,save,status,run,getToken,makeEntry,addImage,openTools,reverseTags,listImages=()=>[]}){
  let state=blank(),saveTimer=0,library=[];
  const persist=()=>{clearTimeout(saveTimer);saveTimer=setTimeout(()=>{store.put({id:'meow-tools-state',created:0,state}).catch(()=>{});},400);};
  const node=(tag,text='',cls='')=>{const e=document.createElement(tag);e.textContent=text;if(cls)e.className=cls;return e;};
@@ -170,10 +170,10 @@ export function mountTools({root,el,store,settings,secondary,advanced,drawFields
    if(state.mode==='inpaint'){if(!state.maskStrokes)throw new Error('局部重绘需要先点“画蒙版”。');opts.mask=maskFromStrokes(await loadImage(state.maskStrokes),payload.width,payload.height);}
   }
   if(opts.vibes.length&&isV4Family(body.model)&&!/^nai-diffusion-5/.test(body.model)){
-   const token=await getToken();
+   const route=imageRoute?.snapshot();
    for(const v of opts.vibes){const key=`${body.model}|${Math.round(v.info*100)/100}`,item=library.find(x=>x.id===v.libId);v.tokens??={};
     let tok=v.tokens[key]||item?.tokens?.[key]||(v.tokenKey===key?v.token:'');
-    if(!tok){if(!v.image)throw new Error(`氛围「${v.name||''}」只有别的模型的编码，没有原图，换回编码时的模型再用。`);status('正在编码氛围参考图…');tok=await encodeVibe(v.image,v.info,body.model,token,signal);}
+    if(!tok){if(!v.image)throw new Error(`氛围「${v.name||''}」只有别的模型的编码，没有原图，换回编码时的模型再用。`);status('正在编码氛围参考图…');tok=route?await route.encode(v.image,v.info,body.model,signal):await encodeVibe(v.image,v.info,body.model,await getToken(),signal);}
     v.token=tok;v.tokenKey=key;v.tokens[key]=tok;if(item&&item.tokens?.[key]!==tok){(item.tokens??={})[key]=tok;saveLibrary(item);}persist();}
   }
   applyTools(body,opts);return payload;
