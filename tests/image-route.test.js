@@ -40,3 +40,23 @@ test('rejected relay never retries on official or echoes error body',async()=>{
  await assert.rejects(service.snapshot().image({}),e=>e.message.includes('401')&&!e.message.includes('secret'));
  assert.equal(calls,1);
 });
+test('v1 requires explicit selection and reuses only the matching base password',async()=>{
+ const win=new Window();globalThis.document=win.document;globalThis.confirm=()=>true;
+ let saved=JSON.stringify({url:'https://relay.test/v1',password:'relay'}),calls=0;
+ const options={storage:{get:async()=>saved,set:async v=>{saved=v}},busy:()=>false,
+ fetcher:async(url,o)=>{
+  calls++;assert.equal(url,'https://relay.test/v1/images/generations');
+  assert.equal(o.headers.Authorization,'Bearer relay');
+  assert.deepEqual(JSON.parse(o.body),{model:'demo',prompt:'a, b',size:'832x1216',n:1,response_format:'b64_json'});
+  return Response.json({data:[{b64_json:'iVBORw0KGgoAAA=='}]});
+ }};
+ const service=await createRoute(options);
+ await assert.rejects(service.snapshot().image({}),/v1/);assert.equal(calls,0);
+ const host=document.body;service.mount(host);
+ host.querySelector('select').value='images';host.querySelectorAll('input')[3].value='demo';
+ await host.querySelector('button').onclick();
+ const channel=(await createRoute(options)).snapshot();
+ await assert.rejects(channel.image({parameters:{image:'x'}}),/参考图/);
+ assert.equal(await channel.image({input:'a, b',parameters:{width:832,height:1216}}),'data:image/png;base64,iVBORw0KGgoAAA==');
+ assert.equal(calls,1);win.close();
+});
